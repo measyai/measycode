@@ -61,9 +61,41 @@ try {
     # Ignore checksum errors for compatibility
 }
 
-# Remove existing file if present
-if (Test-Path $target) { Remove-Item -Force $target -ErrorAction SilentlyContinue }
+# Sweep up anything a previous upgrade could not delete because it was still
+# running at the time. By now it almost certainly is not.
+Get-ChildItem -Path $Dir -Filter 'measy.exe.old-*' -ErrorAction SilentlyContinue |
+    Remove-Item -Force -ErrorAction SilentlyContinue
+
+# Windows will not let a running executable be deleted or overwritten — but it
+# will let it be *renamed*. That is the whole trick behind updating a program
+# that is currently in use, and it matters here: the VS Code extension keeps a
+# `measy -jsonl` agent alive for as long as its panel is open, so an upgrade
+# during a normal working day hits a locked file nearly every time.
+#
+# The previous version deleted the target with -ErrorAction SilentlyContinue
+# and then moved onto it, so a locked file produced "Cannot create a file when
+# that file already exists" — which says nothing about the actual problem.
+$retired = $null
+if (Test-Path $target) {
+    $retired = "$target.old-$([Guid]::NewGuid().ToString('n').Substring(0, 8))"
+    try {
+        Rename-Item -Path $target -NewName (Split-Path $retired -Leaf) -Force -ErrorAction Stop
+    } catch {
+        Remove-Item -Force $tmp -ErrorAction SilentlyContinue
+        Write-Host ""
+        Write-Host "  Could not replace $target" -ForegroundColor Red
+        Write-Host "  Something still has it open. Close any running 'measy'," -ForegroundColor Yellow
+        Write-Host "  including the MeasyCode panel in VS Code, and run this again." -ForegroundColor Yellow
+        Write-Host ""
+        exit 1
+    }
+}
+
 Move-Item -Force $tmp $target
+
+# Best effort: the old binary is still locked if a process is using it, and it
+# will be swept up by the block at the top of the next upgrade.
+if ($retired) { Remove-Item -Force $retired -ErrorAction SilentlyContinue }
 
 # The user PATH, not the machine one: this is a per-user install, and
 # rewriting the machine PATH from a script is how PATHs get destroyed.

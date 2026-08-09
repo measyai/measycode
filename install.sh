@@ -92,7 +92,17 @@ if [ -s "$sums_tmp" ]; then
   fi
 fi
 
-install -m 755 "$tmp" "$TARGET"
+# install(1) opens the target and truncates it, which fails with ETXTBSY when
+# the binary is currently running — and with the VS Code extension keeping a
+# `measy -jsonl` agent alive, that is the normal case rather than the unlucky
+# one. Writing beside the target and renaming avoids it entirely: the running
+# process keeps the old inode, and the new file takes the name atomically, so
+# there is never a moment where `measy` is half-written or missing.
+staged="${TARGET}.new-$$"
+trap 'rm -f "$tmp" "$sums_tmp" "$staged"' EXIT
+
+install -m 755 "$tmp" "$staged"
+mv -f "$staged" "$TARGET"
 
 echo
 echo "  measy installed"
