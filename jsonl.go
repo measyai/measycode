@@ -19,8 +19,10 @@ import (
 //
 // Out: kind = ready | auth_required | auth_prompt | user | turn_start |
 //              delta | tool_start | tool_body | tool_result |
-//              approval_request | turn_end | notice | error | bye
-// In:  kind = prompt | approval | model | auto | reset | login | logout
+//              approval_request | turn_end | notice | error | bye |
+//              usage_info
+// In:  kind = prompt | approval | model | auto | reset | login | logout |
+//              usage
 //
 // Sign-in is part of the protocol rather than a separate handshake because
 // the desktop app has the same problem the terminal does: on first run there
@@ -49,6 +51,23 @@ type event struct {
 	Code    string `json:"code,omitempty"`
 	Account string `json:"account,omitempty"`
 	Project string `json:"project,omitempty"`
+	// Rolling allowance, on usage_info only. A pointer so it is absent rather
+	// than a block of zeroes on every other event — and so a GUI can tell "not
+	// reported" from "nothing left".
+	Usage *usageInfo `json:"usage,omitempty"`
+}
+
+// usageInfo is the /usage numbers, in the shape GET /v1/me already returns
+// them. Deliberately not flattened into event: "remaining" and "limit" are
+// meaningless apart from each other, and a GUI that got one without the other
+// would draw a bar it cannot scale.
+type usageInfo struct {
+	Limit       int     `json:"limit"`
+	Used        int     `json:"used"`
+	Remaining   int     `json:"remaining"`
+	WindowHours float64 `json:"window_hours"`
+	Unlimited   bool    `json:"unlimited"`
+	Unit        string  `json:"unit"`
 }
 
 type command struct {
@@ -199,6 +218,36 @@ func runJSONL(creds *credentials, model, cwd string, history *[]measyai.Message)
 		case "reset":
 			*history = (*history)[:1]
 			notice("context cleared")
+
+		case "usage":
+			if client == nil {
+				emit(event{Kind: "auth_required"})
+				continue
+			}
+			// Off the loop on purpose. This is a network round trip, and the
+			// terminal can afford to block on /usage because the human typed
+			// it and is waiting; a GUI polls it, and a fifteen-second stall
+			// with a prompt queued behind it would look like a hung agent.
+			//
+			// emit holds a mutex, so interleaving with a running turn is safe.
+			go func(c *credentials) {
+				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				defer cancel()
+
+				id, err := fetchIdentity(ctx, c)
+				if err != nil {
+					emit(event{Kind: "error", Text: err.Error()})
+					return
+				}
+				emit(event{Kind: "usage_info", Usage: &usageInfo{
+					Limit:       id.Usage.Limit,
+					Used:        id.Usage.Used,
+					Remaining:   id.Usage.Remaining,
+					WindowHours: id.Usage.WindowHours,
+					Unlimited:   id.Usage.Unlimited,
+					Unit:        id.Usage.Unit,
+				}})
+			}(creds)
 		}
 	}
 }
