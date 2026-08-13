@@ -62,6 +62,8 @@ type event struct {
 // meaningless apart from each other, and a GUI that got one without the other
 // would draw a bar it cannot scale.
 type usageInfo struct {
+	// Which model these numbers are about — the allowance is per model.
+	Model       string  `json:"model,omitempty"`
 	Limit       int     `json:"limit"`
 	Used        int     `json:"used"`
 	Remaining   int     `json:"remaining"`
@@ -239,13 +241,19 @@ func runJSONL(creds *credentials, model, cwd string, history *[]measyai.Message)
 					emit(event{Kind: "error", Text: err.Error()})
 					return
 				}
+				// For the model this session is actually on. The server's
+				// top-level figure is the first model in the catalogue, so
+				// reporting it would show a full allowance no matter how much
+				// the session had spent.
+				a := allowanceFor(id, model)
 				emit(event{Kind: "usage_info", Usage: &usageInfo{
-					Limit:       id.Usage.Limit,
-					Used:        id.Usage.Used,
-					Remaining:   id.Usage.Remaining,
-					WindowHours: id.Usage.WindowHours,
-					Unlimited:   id.Usage.Unlimited,
-					Unit:        id.Usage.Unit,
+					Model:       a.Model,
+					Limit:       a.Limit,
+					Used:        a.Used,
+					Remaining:   a.Remaining,
+					WindowHours: a.WindowHours,
+					Unlimited:   a.Unlimited,
+					Unit:        a.Unit,
 				}})
 			}(creds)
 		}

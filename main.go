@@ -90,7 +90,7 @@ func main() {
 		}
 		return
 	case *doWhoami:
-		whoami(resolveCredentials())
+		whoami(resolveCredentials(), *model)
 		return
 	}
 
@@ -178,7 +178,7 @@ func main() {
 			say("")
 			continue
 		case "/usage":
-			usage(creds)
+			usage(creds, current)
 			say("")
 			continue
 		case "/login":
@@ -204,7 +204,7 @@ func main() {
 			say("")
 			continue
 		case "/whoami":
-			whoami(creds)
+			whoami(creds, current)
 			say("")
 			continue
 		case "/reset":
@@ -293,7 +293,7 @@ func stripUltrathink(input string) (string, bool) {
 // usage prints what is left of the rolling allowance. Split out from
 // /whoami because "am I about to run out" is asked far more often than
 // "which account is this", and it deserves its own command.
-func usage(c *credentials) {
+func usage(c *credentials, modelID string) {
 	if c == nil {
 		notSignedIn()
 		return
@@ -310,18 +310,22 @@ func usage(c *credentials) {
 		return
 	}
 
-	if id.Usage.Unlimited || id.Usage.Limit <= 0 {
+	// The allowance is per model, and the server's top-level figure is simply
+	// the first model in the catalogue. Reporting that one while the session
+	// spends another reads as "nothing is being counted".
+	a := allowanceFor(id, modelID)
+	if a.Unlimited || a.Limit <= 0 {
 		say("  " + paint(cOK, "●") + "  unlimited")
 		return
 	}
 
-	used, limit := id.Usage.Used, id.Usage.Limit
-	say("  " + paint(cUser, "Token usage"))
+	used, limit := a.Used, a.Limit
+	say("  " + paint(cUser, "Token usage") + dim("  "+strings.TrimPrefix(modelID, "measyai/")))
 	say("")
 	say("  " + usageBar(used, limit))
 	say("  " + dim(fmt.Sprintf("%s of %s used  ·  %s left",
-		compactCount(used), compactCount(limit), compactCount(id.Usage.Remaining))))
-	say("  " + dim(fmt.Sprintf("rolling %.0f-hour window", id.Usage.WindowHours)))
+		compactCount(used), compactCount(limit), compactCount(a.Remaining))))
+	say("  " + dim(fmt.Sprintf("rolling %.0f-hour window", a.WindowHours)))
 }
 
 // usageBar is a plain proportion bar. It turns two numbers into the one

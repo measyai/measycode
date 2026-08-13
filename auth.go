@@ -576,14 +576,40 @@ type identity struct {
 	} `json:"project"`
 	Scopes []string `json:"scopes"`
 	Plan   string   `json:"plan"`
-	Usage  struct {
-		Limit       int     `json:"limit"`
-		Used        int     `json:"used"`
-		Remaining   int     `json:"remaining"`
-		WindowHours float64 `json:"window_hours"`
-		Unlimited   bool    `json:"unlimited"`
-		Unit        string  `json:"unit"`
-	} `json:"usage"`
+	// Usage is the server's top-level figure, which is simply the first model
+	// in the catalogue — not the one being used. Prefer Usages.
+	Usage allowance `json:"usage"`
+	// Usages is the allowance per model. The top-level number above reads as
+	// "nothing has been spent" whenever the active model is not the first in
+	// the catalogue, which is most of the time and looks exactly like metering
+	// being broken.
+	Usages []allowance `json:"usages"`
+}
+
+// allowance is one model's slice of the rolling window.
+type allowance struct {
+	Model       string  `json:"model"`
+	Limit       int     `json:"limit"`
+	Used        int     `json:"used"`
+	Remaining   int     `json:"remaining"`
+	WindowHours float64 `json:"window_hours"`
+	Unlimited   bool    `json:"unlimited"`
+	Unit        string  `json:"unit"`
+}
+
+// allowanceFor picks the entry for modelID, falling back to the server's
+// top-level figure when the list is missing — an older server does not send
+// `usages` at all.
+func allowanceFor(id *identity, modelID string) allowance {
+	if id == nil {
+		return allowance{}
+	}
+	for _, a := range id.Usages {
+		if a.Model == modelID {
+			return a
+		}
+	}
+	return id.Usage
 }
 
 // getJSON is an authenticated GET. The credential decides nothing about the
@@ -669,7 +695,7 @@ func refreshCredential(c *credentials, timeout time.Duration) bool {
 // whoami prints the account behind the current key, and what is left of the
 // allowance. The allowance is the number people actually want: "am I about
 // to run out mid-task".
-func whoami(c *credentials) {
+func whoami(c *credentials, modelID string) {
 	if c == nil {
 		say("  " + dim("not signed in") + dim("  (/login)"))
 		return
@@ -701,7 +727,8 @@ func whoami(c *credentials) {
 	if len(id.Scopes) > 0 {
 		say("     " + dim("scopes    ") + strings.Join(id.Scopes, ", "))
 	}
-	say("     " + dim("allowance ") + allowanceLine(id))
+	say("     " + dim("allowance ") + allowanceLine(id, modelID) +
+		dim("  ("+strings.TrimPrefix(modelID, "measyai/")+")"))
 	if c.SessionToken != "" && !c.ExpiresAt.IsZero() {
 		say("     " + dim("expires   ") + c.ExpiresAt.Format("2 Jan 2006"))
 	}
@@ -739,13 +766,13 @@ func authMethodLabel(method string) string {
 	}
 }
 
-func allowanceLine(id *identity) string {
-	if id.Usage.Unlimited || id.Usage.Limit <= 0 {
+func allowanceLine(id *identity, modelID string) string {
+	a := allowanceFor(id, modelID)
+	if a.Unlimited || a.Limit <= 0 {
 		return "unlimited"
 	}
 	return fmt.Sprintf("%s of %s %s left in a %.0fh window",
-		compactCount(id.Usage.Remaining), compactCount(id.Usage.Limit),
-		id.Usage.Unit, id.Usage.WindowHours)
+		compactCount(a.Remaining), compactCount(a.Limit), a.Unit, a.WindowHours)
 }
 
 // compactCount renders 1_250_000 as "1.2M" — the figure is a rough gauge,
