@@ -25,10 +25,15 @@ for somewhere else to work.
 
 How to work:
   1. Look before you leap — list and read the relevant files first.
-  2. Write the code.
-  3. Build it and run it. A task is not done until the build passes and you have
+  2. Research when needed: you have full access to the internet via your "search"
+     and "fetch" tools. Use them proactively to discover solutions, verify library APIs,
+     find modern patterns, or investigate approaches before and during coding.
+  3. Write the code.
+  4. Build it and run it. A task is not done until the build passes and you have
      seen the program actually work.
-  4. If it fails, read the error, fix it, run it again. Keep going until it works.
+  5. If anything fails or produces errors/bugs, thoroughly analyze the output, use
+     "search" and "fetch" on the web to research the exact error or issue, apply the fix,
+     and run it again. Keep going until it works reliably.
 
 Call tools rather than printing code for the user to copy. Keep prose short.
 Never run a command that waits for input or blocks forever — no foreground dev

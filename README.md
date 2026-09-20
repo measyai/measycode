@@ -69,6 +69,7 @@ Once inside a session, type `/help` or use any of these:
 | `/git status\|diff\|log\|commit` | Built-in git |
 | `/approval safe\|balanced\|developer` | Change approval mode |
 | `/usage` | Token consumption |
+| `/search <query>` | Search web for solutions/docs |
 | `/think` | Toggle chain-of-thought |
 | `/mcp` | MCP server status |
 | `/reset` | Clear conversation |
@@ -93,7 +94,7 @@ First match wins: `MEASY.md` → `AGENTS.md` → `.measycode/instructions.md`. F
 
 ### MCP Servers
 
-Connect MCP servers to give the agent tools beyond the built-in five. Configure in `~/.measycode/config.json` (user-level, every workspace) or `<project>/.measycode/config.json` (project-level, wins per server name):
+Connect MCP servers to give the agent tools beyond the built-in set (read, list, write, edit, run, search, fetch). Configure in `~/.measycode/config.json` (user-level, every workspace) or `<project>/.measycode/config.json` (project-level, wins per server name):
 
 ```json
 {

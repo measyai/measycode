@@ -14,7 +14,7 @@ import (
 
 // version is stamped into the banner, the user agent and the approval
 // events we log. It is bumped manually when releasing.
-const version = "1.2.2"
+const version = "1.3.0"
 
 // Palette. Kept as raw SGR codes so paint stays a single string concat.
 const (
@@ -79,6 +79,8 @@ func newWrapWriter(out io.Writer, first, indent string, width int) *wrapWriter {
 func (w *wrapWriter) WriteString(s string) {
 	for _, r := range s {
 		switch r {
+		case '\r':
+			continue
 		case '\n':
 			w.flushWord()
 			fmt.Fprint(w.out, "\n")
@@ -437,11 +439,14 @@ func boxed(lines []string) {
 	width := boxWidth()
 	say(paint(cFrame, "╭"+strings.Repeat("─", width-2)+"╮"))
 	for _, line := range lines {
-		pad := width - 4 - visibleLen(line)
-		if pad < 0 {
-			pad = 0
+		for _, sub := range strings.Split(line, "\n") {
+			sub = strings.TrimRight(sub, "\r")
+			pad := width - 4 - visibleLen(sub)
+			if pad < 0 {
+				pad = 0
+			}
+			say(paint(cFrame, "│") + " " + sub + strings.Repeat(" ", pad) + " " + paint(cFrame, "│"))
 		}
-		say(paint(cFrame, "│") + " " + line + strings.Repeat(" ", pad) + " " + paint(cFrame, "│"))
 	}
 	say(paint(cFrame, "╰"+strings.Repeat("─", width-2)+"╯"))
 }
@@ -485,9 +490,69 @@ func visibleLen(s string) int {
 	return n
 }
 
-// readInput draws the prompt box and reads one line inside it. The box is
-// printed whole, then the cursor is parked on the middle line, so the frame is
-// already closed while typing instead of appearing after enter.
+// wrapInput word-wraps text across lines so that it cleanly fits inside maxWidth
+// without breaking words in the middle, respecting existing newlines.
+func wrapInput(text string, maxWidth int) []string {
+	if maxWidth < 10 {
+		maxWidth = 10
+	}
+	var result []string
+	paragraphs := strings.Split(text, "\n")
+	for _, p := range paragraphs {
+		p = strings.TrimRight(p, "\r")
+		if strings.TrimSpace(p) == "" {
+			result = append(result, "")
+			continue
+		}
+		words := strings.Fields(p)
+		if len(words) == 0 {
+			result = append(result, "")
+			continue
+		}
+		var current strings.Builder
+		currentLen := 0
+		for _, w := range words {
+			wLen := utf8.RuneCountInString(w)
+			if currentLen == 0 {
+				for wLen > maxWidth {
+					runes := []rune(w)
+					result = append(result, string(runes[:maxWidth]))
+					w = string(runes[maxWidth:])
+					wLen = utf8.RuneCountInString(w)
+				}
+				current.WriteString(w)
+				currentLen = wLen
+			} else if currentLen+1+wLen <= maxWidth {
+				current.WriteByte(' ')
+				current.WriteString(w)
+				currentLen += 1 + wLen
+			} else {
+				result = append(result, current.String())
+				current.Reset()
+				for wLen > maxWidth {
+					runes := []rune(w)
+					result = append(result, string(runes[:maxWidth]))
+					w = string(runes[maxWidth:])
+					wLen = utf8.RuneCountInString(w)
+				}
+				current.WriteString(w)
+				currentLen = wLen
+			}
+		}
+		if currentLen > 0 {
+			result = append(result, current.String())
+		}
+	}
+	if len(result) == 0 {
+		result = append(result, "")
+	}
+	return result
+}
+
+// readInput draws the prompt box and reads the user's input.
+// Lines wrap cleanly inside the frame borders, and multiline input
+// (via trailing backslash '\' or pasted blocks) is supported without
+// breaking or overwriting the box borders.
 func readInput() (string, bool) {
 	if !useColor {
 		fmt.Print("› ")
@@ -499,16 +564,76 @@ func readInput() (string, bool) {
 
 	width := boxWidth()
 	say(paint(cFrame, "╭"+strings.Repeat("─", width-2)+"╮"))
-	say(paint(cFrame, "│") + " " + paint(cUser, ">") + strings.Repeat(" ", width-4) + paint(cFrame, "│"))
-	say(paint(cFrame, "╰"+strings.Repeat("─", width-2)+"╯"))
-	fmt.Print("\033[2A\033[5G") // up onto the input line, past "│ > "
+	fmt.Print(paint(cFrame, "│") + " " + paint(cUser, ">") + " ")
 
-	if !stdin.Scan() {
-		fmt.Print("\033[2B\n")
-		return "", false
+	var rawLines []string
+	termW := termWidth()
+	if termW < 20 {
+		termW = defaultWidth
 	}
-	fmt.Print("\033[1B\r\n") // step below the closed box
-	return cleanInput(stdin.Text()), true
+
+	for {
+		if !stdin.Scan() {
+			fmt.Print("\n")
+			return "", false
+		}
+		text := stdin.Text()
+		rawLines = append(rawLines, text)
+
+		// Check for line continuation with trailing backslash
+		if strings.HasSuffix(text, "\\") {
+			fmt.Print(paint(cFrame, "│") + "   ")
+			continue
+		}
+		break
+	}
+
+	// Calculate how many terminal lines were used while typing
+	totalRawScreenLines := 0
+	for _, l := range rawLines {
+		totalChars := 4 + utf8.RuneCountInString(l) // 4 for "│ > " or "│   "
+		linesForThis := 1
+		if totalChars > termW {
+			linesForThis = (totalChars - 1)/termW + 1
+		}
+		totalRawScreenLines += linesForThis
+	}
+
+	// Move cursor up to erase the raw typing and redraw the finished, formatted box
+	if totalRawScreenLines > 0 {
+		fmt.Printf("\033[%dA\r\033[J", totalRawScreenLines)
+	}
+
+	// Combine lines and strip continuation slashes
+	var combinedParts []string
+	for i, l := range rawLines {
+		cleaned := strings.TrimRight(l, "\r")
+		if i < len(rawLines)-1 && strings.HasSuffix(cleaned, "\\") {
+			cleaned = strings.TrimSuffix(cleaned, "\\")
+		}
+		combinedParts = append(combinedParts, cleaned)
+	}
+	fullText := strings.Join(combinedParts, "\n")
+	cleanedResult := cleanInput(fullText)
+
+	// Wrap text cleanly to fit inside the box borders
+	maxContent := width - 6 // space for "│ > " or "│   " and " │"
+	wrapped := wrapInput(fullText, maxContent)
+
+	for i, line := range wrapped {
+		prefix := paint(cFrame, "│") + " " + paint(cUser, ">") + " "
+		if i > 0 {
+			prefix = paint(cFrame, "│") + "   "
+		}
+		pad := maxContent - utf8.RuneCountInString(line)
+		if pad < 0 {
+			pad = 0
+		}
+		say(prefix + line + strings.Repeat(" ", pad) + " " + paint(cFrame, "│"))
+	}
+	say(paint(cFrame, "╰"+strings.Repeat("─", width-2)+"╯"))
+
+	return cleanedResult, true
 }
 
 // cleanInput strips the UTF-8 BOM a piped first line can carry, which TrimSpace

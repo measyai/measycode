@@ -154,6 +154,19 @@ func main() {
 				gitCommand(arg)
 				say("")
 				continue
+			case "/search":
+				if strings.TrimSpace(arg) == "" {
+					say("  " + dim("usage: /search <query>"))
+				} else {
+					out, err := toolSearch(context.Background(), arg)
+					if err != nil {
+						say("  " + paint(cErr, "✗ "+err.Error()))
+					} else {
+						say(out)
+					}
+				}
+				say("")
+				continue
 			}
 		}
 
@@ -223,6 +236,10 @@ func main() {
 			continue
 		case "/mcp":
 			mcpStatus()
+			say("")
+			continue
+		case "/search":
+			say("  " + dim("usage: /search <query>"))
 			say("")
 			continue
 		case "/help":

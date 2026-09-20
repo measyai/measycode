@@ -61,6 +61,37 @@ func TestBoxedLinesNeverOutgrowTheFrame(t *testing.T) {
 	}
 }
 
+func TestWrapInputKeepsWordsAndBreaksCleanly(t *testing.T) {
+	input := "Bau mir bitte einen Suchmaschinen MCP in deine MCP Config datei ein. Verändere dabei keine anderen bestehenden Einträge"
+	lines := wrapInput(input, 40)
+	if len(lines) < 2 {
+		t.Fatalf("expected multiple wrapped lines, got %d", len(lines))
+	}
+	for i, l := range lines {
+		if utf8.RuneCountInString(l) > 40 {
+			t.Errorf("line %d exceeds 40 runes: %q", i, l)
+		}
+	}
+	// Verify "Einträge" was not broken
+	found := false
+	for _, l := range lines {
+		if strings.Contains(l, "Einträge") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Errorf("expected to find whole word 'Einträge' in lines: %v", lines)
+	}
+
+	// Verify multi-line input preserves explicit line breaks
+	multiline := "Line 1\nLine 2\nLine 3"
+	multiLines := wrapInput(multiline, 40)
+	if len(multiLines) != 3 {
+		t.Fatalf("expected 3 lines for multiline input, got %d (%v)", len(multiLines), multiLines)
+	}
+}
+
 // The schema is hand-written JSON, so a typo would only surface as a 400 from
 // the API mid-session.
 func TestToolSchemaIsValidAndComplete(t *testing.T) {
@@ -84,7 +115,7 @@ func TestToolSchemaIsValidAndComplete(t *testing.T) {
 		seen[d.Function.Name] = true
 	}
 	// Every advertised tool must actually dispatch, or the model calls into a void.
-	for _, name := range []string{"read", "list", "write", "edit", "run"} {
+	for _, name := range []string{"read", "list", "write", "edit", "run", "search", "fetch"} {
 		if !seen[name] {
 			t.Errorf("tool %q is implemented but not advertised", name)
 		}

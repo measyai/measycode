@@ -54,7 +54,17 @@ const toolSchema = `[
   "name":"run","description":"Run a shell command in the working directory and return its combined output and exit status. Non-interactive commands only.",
   "parameters":{"type":"object","properties":{
     "command":{"type":"string"}},
-    "required":["command"]}}}
+    "required":["command"]}}},
+{"type":"function","function":{
+  "name":"search","description":"Search the web for documentation, error messages, code examples, libraries, or architectural solutions.",
+  "parameters":{"type":"object","properties":{
+    "query":{"type":"string","description":"The search query, e.g. error message, library documentation, or issue."}},
+    "required":["query"]}}},
+{"type":"function","function":{
+  "name":"fetch","description":"Fetch and read the readable content of a web page URL (e.g. documentation, StackOverflow solution, blog post, API reference).",
+  "parameters":{"type":"object","properties":{
+    "url":{"type":"string","description":"The URL to fetch."}},
+    "required":["url"]}}}
 ]`
 
 // toolArgs is every parameter any tool takes. One struct for five tools beats
@@ -65,6 +75,8 @@ type toolArgs struct {
 	Old     string `json:"old"`
 	New     string `json:"new"`
 	Command string `json:"command"`
+	Query   string `json:"query"`
+	URL     string `json:"url"`
 }
 
 // execTool runs one requested call and returns the text handed back to the
@@ -134,6 +146,10 @@ func dispatch(ctx context.Context, name string, a toolArgs) (string, error) {
 		return toolEdit(a.Path, a.Old, a.New)
 	case "run":
 		return toolRun(ctx, a.Command)
+	case "search", "web_search":
+		return toolSearch(ctx, a.Query)
+	case "fetch", "web_fetch":
+		return toolFetch(ctx, a.URL)
 	}
 	return "", fmt.Errorf("unknown tool %q", name)
 }
