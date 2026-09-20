@@ -115,7 +115,7 @@ func TestToolSchemaIsValidAndComplete(t *testing.T) {
 		seen[d.Function.Name] = true
 	}
 	// Every advertised tool must actually dispatch, or the model calls into a void.
-	for _, name := range []string{"read", "list", "write", "edit", "run", "search", "fetch"} {
+	for _, name := range []string{"read", "list", "write", "edit", "run", "search", "fetch", "remember"} {
 		if !seen[name] {
 			t.Errorf("tool %q is implemented but not advertised", name)
 		}

@@ -19,6 +19,9 @@ import (
 const (
 	// maxRetries covers transient empty generations from the upstream provider.
 	maxRetries = 3
+	// maxEmptyRecoveries is how often we nudge the model before ending a turn quietly.
+	maxEmptyRecoveries = 2
+	emptyReplyNudge      = "Continue the task. If a tool failed (missing file, bad path, etc.), use list/read with correct paths and keep going — do not stop."
 	// defaultWidth is used when stdout is not a console.
 	defaultWidth = 100
 )
@@ -424,7 +427,7 @@ func loadEnv(path string) {
 // turn runs the model until it stops asking for tools.
 func turn(client *measyai.Client, model string, history *[]measyai.Message, ultrathink ...bool) error {
 	ultra := len(ultrathink) > 0 && ultrathink[0]
-	started, tokens, retries := time.Now(), 0, 0
+	started, tokens, retries, emptyRecoveries := time.Now(), 0, 0, 0
 
 	// Unbounded by design: the loop runs until the model stops asking for
 	// tools. Ctrl-C is the brake.
@@ -458,7 +461,17 @@ func turn(client *measyai.Client, model string, history *[]measyai.Message, ultr
 			// all. Retrying the unchanged history is the only recovery.
 			if strings.TrimSpace(reply.text) == "" {
 				if retries >= maxRetries {
-					return fmt.Errorf("model returned nothing %d times (finish_reason %q)", retries+1, reply.reason)
+					if emptyRecoveries < maxEmptyRecoveries {
+						emptyRecoveries++
+						retries = 0
+						notice(fmt.Sprintf("model returned nothing (%s) — nudging to continue (%d/%d)", reply.reason, emptyRecoveries, maxEmptyRecoveries))
+						*history = append(*history, measyai.Message{Role: "user", Content: emptyReplyNudge})
+						time.Sleep(time.Second)
+						continue
+					}
+					notice(fmt.Sprintf("model stopped responding (%s) — send another message to continue", reply.reason))
+					footer(time.Since(started), tokens)
+					return nil
 				}
 				retries++
 				notice(fmt.Sprintf("empty reply (%s), retry %d/%d", reply.reason, retries, maxRetries))
@@ -476,6 +489,9 @@ func turn(client *measyai.Client, model string, history *[]measyai.Message, ultr
 				ToolCallID: tc.ID,
 				Content:    execTool(context.Background(), tc),
 			})
+			if tc.Function.Name == "remember" {
+				refreshHistorySystem(history)
+			}
 		}
 	}
 }

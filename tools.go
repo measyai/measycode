@@ -64,7 +64,12 @@ const toolSchema = `[
   "name":"fetch","description":"Fetch and read the readable content of a web page URL (e.g. documentation, StackOverflow solution, blog post, API reference).",
   "parameters":{"type":"object","properties":{
     "url":{"type":"string","description":"The URL to fetch."}},
-    "required":["url"]}}}
+    "required":["url"]}}},
+{"type":"function","function":{
+  "name":"remember","description":"Save a note to project memory (.measycode/memory.md): reasoning, what failed, decisions, solution paths. Loaded automatically in later turns.",
+  "parameters":{"type":"object","properties":{
+    "note":{"type":"string","description":"What to remember for this project."}},
+    "required":["note"]}}}
 ]`
 
 // toolArgs is every parameter any tool takes. One struct for five tools beats
@@ -77,6 +82,7 @@ type toolArgs struct {
 	Command string `json:"command"`
 	Query   string `json:"query"`
 	URL     string `json:"url"`
+	Note    string `json:"note"`
 }
 
 // execTool runs one requested call and returns the text handed back to the
@@ -150,21 +156,54 @@ func dispatch(ctx context.Context, name string, a toolArgs) (string, error) {
 		return toolSearch(ctx, a.Query)
 	case "fetch", "web_fetch":
 		return toolFetch(ctx, a.URL)
+	case "remember":
+		return toolRemember(a.Note)
 	}
 	return "", fmt.Errorf("unknown tool %q", name)
 }
 
 func toolRead(path string) (string, error) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return toolReadFailure("read needs a file path (relative to the working directory)"), nil
+	}
+	if looksLikeLineRangePath(path) {
+		return toolReadFailure(fmt.Sprintf(
+			"invalid path %q: read expects a file path, not line numbers — e.g. engine/BotSession.cs", path)), nil
+	}
+
 	toolStart(cRead, "Read", shortPath(path))
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return "", err
+		toolResult(cErr, err.Error())
+		return toolReadFailure(fmt.Sprintf("could not read %s: %v — use list to find files, then read with a relative path", shortPath(path), err)), nil
 	}
 	toolResult(cRead, fmt.Sprintf("read %d lines", strings.Count(string(data), "\n")+1))
 	if len(data) > maxRead {
 		return string(data[:maxRead]) + "\n... [truncated]", nil
 	}
 	return string(data), nil
+}
+
+func toolReadFailure(msg string) string {
+	return "READ FAILED: " + msg
+}
+
+// looksLikeLineRangePath catches mistaken Read("68,95") style arguments.
+func looksLikeLineRangePath(p string) bool {
+	if strings.ContainsAny(p, `/\`) || strings.Contains(p, ".") {
+		return false
+	}
+	for _, r := range p {
+		if r >= '0' && r <= '9' {
+			continue
+		}
+		if r == ',' || r == '-' || r == ':' {
+			continue
+		}
+		return false
+	}
+	return len(p) > 0
 }
 
 // skipDirs are never worth walking into and never worth the model's context.
@@ -242,7 +281,8 @@ func toolEdit(path, old, replacement string) (string, error) {
 
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return "", err
+		toolResult(cErr, err.Error())
+		return toolReadFailure(fmt.Sprintf("could not read %s for edit: %v", shortPath(path), err)), nil
 	}
 	if n := strings.Count(string(data), old); n != 1 {
 		return "", fmt.Errorf("old text matches %d times in %s, need exactly 1 — include more surrounding context", n, path)
