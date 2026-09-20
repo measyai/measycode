@@ -383,5 +383,5 @@ func searchDDGAPI(ctx context.Context, query string) ([]searchResultItem, error)
 			})
 		}
 	}
-	return items
+	return items, nil
 }

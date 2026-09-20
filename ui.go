@@ -20,6 +20,7 @@ const version = "1.3.0"
 const (
 	cUser   = "38;5;215" // warm orange, the accent
 	cRead   = "38;5;110" // blue
+	cSearch = "38;5;73"  // cyan, web search/fetch
 	cWrite  = "38;5;180" // sand
 	cRun    = "38;5;140" // violet
 	cOK     = "38;5;114" // green
