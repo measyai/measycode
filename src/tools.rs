@@ -228,6 +228,12 @@ pub fn read_text(path: &Path) -> Result<String, String> {
         return Err("That file is larger than 2 MB; use search to find the part you need.".into());
     }
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    if crate::image::sniff(&bytes).is_some() {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        return Err(format!(
+            "{name} is an image. Tools cannot show images to you; ask the user to attach it to their message (@{name}, a dragged-in file or Alt+V), then you will see it. Do not try to read it with commands."
+        ));
+    }
     String::from_utf8(bytes).map_err(|_| "That file is not text.".to_string())
 }
 

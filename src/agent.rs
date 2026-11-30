@@ -208,6 +208,7 @@ pub struct Agent {
 
 pub struct TurnOptions {
     pub effort: Option<Effort>,
+    pub images: Vec<crate::image::Image>,
 }
 
 impl Agent {
@@ -278,7 +279,9 @@ impl Agent {
             _ => input.to_string(),
         };
         self.last_mode = Some(mode);
-        self.session.messages.push(json!({ "role": "user", "content": content }));
+        self.session.messages.push(json!({ "role": "user", "content": crate::image::content(&content, &opts.images) }));
+        // Images go with every request; only the newest few stay attached.
+        crate::image::drop_old(&mut self.session.messages, 4);
         self.session.model = self.model.clone();
 
         let mut empty = 0usize;

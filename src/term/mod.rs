@@ -47,6 +47,10 @@ struct App {
     show_thinking: bool,
     approvals: mpsc::Receiver<ApprovalRequest>,
     context_tokens: u64,
+    /// Images attached to the message being sent.
+    images: Vec<crate::image::Image>,
+    /// The model catalogue, fetched once when an image is sent.
+    catalog: Option<Vec<api::ModelInfo>>,
 }
 
 pub async fn run(mut agent: Agent, settings: Settings, show_thinking: bool, opts: Options) {
@@ -63,7 +67,7 @@ pub async fn run(mut agent: Agent, settings: Settings, show_thinking: bool, opts
     let _ = crossterm::terminal::enable_raw_mode();
     let _ = crossterm::execute!(std::io::stdout(), crossterm::event::EnableBracketedPaste);
 
-    let mut app = App { agent, screen, keys: Keys::new(), editor: Editor::new(), settings, show_thinking, approvals: rx, context_tokens: 0 };
+    let mut app = App { agent, screen, keys: Keys::new(), editor: Editor::new(), settings, show_thinking, approvals: rx, context_tokens: 0, images: Vec::new(), catalog: None };
     app.start(opts).await;
     restore();
 }
@@ -152,12 +156,15 @@ impl App {
                     let next = self.agent.mode.get().next();
                     self.agent.mode.set(next);
                 }
-                Outcome::Submit(text) => {
+                Outcome::Submit(text, images) => {
                     let text = text.trim().to_string();
-                    if text.is_empty() {
+                    if text.is_empty() && images.is_empty() {
                         continue;
                     }
-                    if !self.command(&text).await {
+                    self.images = images;
+                    let go_on = self.command(&text).await;
+                    self.images.clear();
+                    if !go_on {
                         return;
                     }
                 }
@@ -315,11 +322,30 @@ impl App {
                 self.screen.line(&format!("  {} {}", paint(ACCENT, "✻"), dim(&format!("{word} on for this turn"))));
             }
         }
-        if input.is_empty() {
+        let (input, mentioned, problems) = editor::attach_mentions(&input, &self.agent.root);
+        let mut images = std::mem::take(&mut self.images);
+        images.extend(mentioned);
+        for p in &problems {
+            self.screen.notice(&format!("Not attached: {p}"));
+        }
+        if images.len() > crate::image::MAX_PER_MESSAGE {
+            self.screen.notice(&format!("Only the first {} images are sent.", crate::image::MAX_PER_MESSAGE));
+            images.truncate(crate::image::MAX_PER_MESSAGE);
+        }
+        if input.trim().is_empty() && images.is_empty() {
             self.screen.notice("Add a message after the keyword.");
             return;
         }
-        let input = editor::attach_mentions(&input, &self.agent.root);
+        if !images.is_empty() {
+            // A warning, not a stop: the catalogue is conservative, and some
+            // models it lists without vision do read images over /v1.
+            if let Some(why) = self.cannot_see_images().await {
+                self.screen.notice(&why);
+            }
+            let names: Vec<&str> = images.iter().map(|i| i.source.as_str()).collect();
+            self.screen.line(&format!("  {} {}", paint(ACCENT, "⎘"), dim(&format!("{} image(s): {}", images.len(), names.join(", ")))));
+        }
+        let input = if input.trim().is_empty() { "What do you see in this image?".to_string() } else { input };
 
         let (stop_tx, stop_rx) = watch::channel(false);
         let mode = self.agent.mode.clone();
@@ -327,7 +353,7 @@ impl App {
         let keys = &mut self.keys;
         let approvals = &mut self.approvals;
         let result = {
-        let fut = self.agent.turn(&input, TurnOptions { effort }, stop_rx);
+        let fut = self.agent.turn(&input, TurnOptions { effort, images }, stop_rx);
         tokio::pin!(fut);
         loop {
             tokio::select! {
@@ -358,6 +384,25 @@ impl App {
         self.context_tokens = estimate_context(&self.agent.session);
         self.editor.forget_files();
         self.screen.blank();
+    }
+
+    /// Why the current model cannot take images, if the catalogue says so.
+    async fn cannot_see_images(&mut self) -> Option<String> {
+        if self.catalog.is_none() {
+            let c = self.agent.creds.clone()?;
+            self.catalog = api::models(&c.root(), c.token()).await.ok();
+        }
+        let models = self.catalog.as_ref()?;
+        let current = models.iter().find(|m| m.id == self.agent.model)?;
+        if current.vision != Some(false) {
+            return None;
+        }
+        let able: Vec<&str> = models.iter().filter(|m| m.vision == Some(true) && m.available).map(|m| m.id.as_str()).collect();
+        Some(if able.is_empty() {
+            format!("{} is not listed as reading images; the reply may ignore the image.", self.agent.model)
+        } else {
+            format!("{} is not listed as reading images; if the reply ignores it, use /model {}.", self.agent.model, able.join(" or "))
+        })
     }
 
     async fn shell(&mut self, cmd: &str) {
@@ -439,6 +484,8 @@ impl App {
             ("# note", "save a note to project memory"),
             ("ultrathink …", "think harder for one message"),
             ("ultracode …", "plan with parallel helper agents"),
+            ("Alt+V", "attach an image from the clipboard"),
+            ("@bild.png / drag a file in", "attach an image"),
             ("Alt+Enter / \\", "new line"),
             ("Shift+Tab", "cycle the approval mode"),
             ("Esc / Ctrl+C", "interrupt a reply · Ctrl+C twice quits"),

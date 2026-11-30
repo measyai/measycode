@@ -4,6 +4,7 @@ mod agent;
 mod api;
 mod auth;
 mod config;
+mod image;
 mod jsonl;
 mod mcp;
 mod print;
@@ -42,6 +43,7 @@ Options:
   -d, --dir <path>        work in another folder
   -p, --print <task>      non-interactive; reads stdin as well when piped
       --output <format>   text | json | stream-json (with -p)
+  -i, --image <file>      attach an image (with -p; repeatable)
       --verbose           show tool progress on stderr (with -p)
       --no-think          hide the model's reasoning
       --jsonl             JSON-lines protocol on stdio (editors, apps)
@@ -66,6 +68,7 @@ struct Args {
     resume: Option<Option<String>>,
     command: Option<String>,
     message: Vec<String>,
+    images: Vec<String>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -118,6 +121,7 @@ fn parse_args() -> Result<Args, String> {
                 a.print = Some(next.unwrap_or_default());
             }
             "output" | "output-format" | "o" => a.output = Some(value("--output")?),
+            "i" | "image" => a.images.push(value("--image")?),
             "verbose" => a.verbose = true,
             "jsonl" => a.jsonl = true,
             "think" => a.think = Some(inline.as_deref().map(|v| v != "false" && v != "0").unwrap_or(true)),
@@ -266,8 +270,21 @@ async fn main() {
                 agent.resume(s);
             }
         }
+        let (prompt, mut images, problems) = term::editor::attach_mentions(&prompt, &cwd);
+        for p in problems {
+            eprintln!("measy: not attached: {p}");
+        }
+        for path in &args.images {
+            match image::from_path(&workspace::expand(path).unwrap_or_else(|e| die(&e))) {
+                Ok(img) => images.push(img),
+                Err(e) => die(&e),
+            }
+        }
+        if images.len() > image::MAX_PER_MESSAGE {
+            die(&format!("at most {} images per message", image::MAX_PER_MESSAGE));
+        }
         let output = args.output.as_deref().map(|o| print::Output::parse(o).unwrap_or_else(|| die(&format!("unknown output {o}")))).unwrap_or(print::Output::Text);
-        let code = print::run(agent, prompt, output, args.verbose).await;
+        let code = print::run(agent, prompt, images, output, args.verbose).await;
         std::process::exit(code);
     }
 

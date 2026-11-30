@@ -139,6 +139,21 @@ pub async fn run(mut agent: Agent, show_thinking: bool) {
                         effort = Some(e);
                     }
                 }
+                let mut images = Vec::new();
+                for item in cmd["images"].as_array().into_iter().flatten().filter_map(|v| v.as_str()) {
+                    let r = match item.strip_prefix("data:").and_then(|d| d.split_once(";base64,")) {
+                        Some((_, b64)) => {
+                            use base64::Engine;
+                            base64::engine::general_purpose::STANDARD.decode(b64).map_err(|e| e.to_string()).and_then(|data| crate::image::from_bytes(data, "image".into()))
+                        }
+                        None => crate::image::from_path(&agent.root.join(item)),
+                    };
+                    match r {
+                        Ok(img) if images.len() < crate::image::MAX_PER_MESSAGE => images.push(img),
+                        Ok(_) => {}
+                        Err(e) => emit(json!({ "kind": "notice", "text": format!("Not attached: {e}"), "auto": false })),
+                    }
+                }
                 emit(json!({ "kind": "user", "text": input, "auto": developer(&agent) }));
                 emit(json!({ "kind": "turn_start", "auto": developer(&agent) }));
 
@@ -146,7 +161,7 @@ pub async fn run(mut agent: Agent, show_thinking: bool) {
                 let mode = agent.mode.clone();
                 let mut pending: HashMap<u64, oneshot::Sender<Answer>> = HashMap::new();
                 let result = {
-                let fut = agent.turn(&input, TurnOptions { effort }, stop_rx);
+                let fut = agent.turn(&input, TurnOptions { effort, images }, stop_rx);
                 tokio::pin!(fut);
                 loop {
                     tokio::select! {

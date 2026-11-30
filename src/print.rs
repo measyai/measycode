@@ -57,7 +57,7 @@ impl Sink for Progress {
     }
 }
 
-pub async fn run(mut agent: Agent, prompt: String, output: Output, verbose: bool) -> i32 {
+pub async fn run(mut agent: Agent, prompt: String, images: Vec<crate::image::Image>, output: Output, verbose: bool) -> i32 {
     agent.approvals = None;
     let progress = Arc::new(Progress { verbose, tokens: Default::default() });
     agent.sink = match output {
@@ -67,7 +67,7 @@ pub async fn run(mut agent: Agent, prompt: String, output: Output, verbose: bool
     let started = Instant::now();
     let before = agent.session.messages.len();
     let (_stop_tx, stop_rx) = watch::channel(false);
-    let result = agent.turn(&prompt, TurnOptions { effort: None }, stop_rx).await;
+    let result = agent.turn(&prompt, TurnOptions { effort: None, images }, stop_rx).await;
     let answer = agent.session.messages[before..]
         .iter()
         .rev()

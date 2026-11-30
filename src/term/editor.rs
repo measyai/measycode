@@ -46,7 +46,7 @@ pub const COMMANDS: &[Command] = &[
 ];
 
 pub enum Outcome {
-    Submit(String),
+    Submit(String, Vec<crate::image::Image>),
     Exit,
     /// Shift+Tab: the caller changes the mode and redraws.
     CycleMode,
@@ -65,6 +65,9 @@ pub struct Editor {
     ctrl_c_armed: bool,
     esc_armed: bool,
     pastes: Vec<String>,
+    images: Vec<crate::image::Image>,
+    /// Shown in the status line until the next key.
+    flash: String,
     files: Option<Vec<String>>,
     pub status: String,
     pub hint: String,
@@ -92,6 +95,8 @@ impl Editor {
             ctrl_c_armed: false,
             esc_armed: false,
             pastes: Vec::new(),
+            images: Vec::new(),
+            flash: String::new(),
             files: None,
             status: String::new(),
             hint: String::new(),
@@ -136,6 +141,17 @@ impl Editor {
                 Event::Resize(_, _) => {}
                 Event::Paste(text) => {
                     let text = text.replace("\r\n", "\n").replace('\r', "\n");
+                    // A dragged-in image file arrives as its path.
+                    let path = text.trim().trim_matches(|c| c == '"' || c == '\'');
+                    if crate::image::looks_like_image_path(path) && Path::new(path).is_file() {
+                        match crate::image::from_path(Path::new(path)) {
+                            Ok(img) => self.add_image(img),
+                            Err(e) => self.flash = e,
+                        }
+                        self.update_menu(cwd);
+                        self.draw(false);
+                        continue;
+                    }
                     let lines = text.lines().count();
                     if text.len() > 1200 || lines > 12 {
                         self.pastes.push(text);
@@ -148,6 +164,7 @@ impl Editor {
                 Event::Key(k) => {
                     let alt = k.modifiers.contains(KeyModifiers::ALT);
                     let shift = k.modifiers.contains(KeyModifiers::SHIFT);
+                    self.flash.clear();
                     if !(is_ctrl(&k, 'c')) {
                         self.ctrl_c_armed = false;
                     }
@@ -192,6 +209,19 @@ impl Editor {
                         }
                         _ if is_ctrl(&k, 'w') => self.delete_word(),
                         _ if is_ctrl(&k, 'j') => self.insert('\n'),
+                        // Alt+V: an image from the clipboard (Ctrl+V usually
+                        // never reaches us; the terminal pastes text with it).
+                        KeyCode::Char('v') | KeyCode::Char('V') if alt || k.modifiers.contains(KeyModifiers::CONTROL) => {
+                            self.flash = "Reading the clipboard…".into();
+                            self.draw(false);
+                            match crate::image::from_clipboard() {
+                                Ok(img) => {
+                                    self.flash.clear();
+                                    self.add_image(img);
+                                }
+                                Err(e) => self.flash = e,
+                            }
+                        }
                         KeyCode::Enter if alt || shift => self.insert('\n'),
                         KeyCode::Enter => {
                             if self.cursor > 0 && self.buf.get(self.cursor - 1) == Some(&'\\') {
@@ -261,8 +291,10 @@ impl Editor {
                                 self.history_step(1);
                             }
                         }
+                        // AltGr arrives as Ctrl+Alt on Windows: @ { } [ ] \ | ~ € on a
+                        // German keyboard. Plain Ctrl+letter is a shortcut, not text.
                         KeyCode::Char(c)
-                            if !k.modifiers.contains(KeyModifiers::CONTROL) => {
+                            if !k.modifiers.contains(KeyModifiers::CONTROL) || alt => {
                                 self.insert(c);
                             }
                         _ => {}
@@ -288,10 +320,27 @@ impl Editor {
                 }
             }
         }
+        // Images whose tag was deleted from the text are not sent.
+        let images: Vec<crate::image::Image> = std::mem::take(&mut self.images)
+            .into_iter()
+            .enumerate()
+            .filter(|(i, _)| text.contains(&format!("[Image #{}]", i + 1)))
+            .map(|(_, img)| img)
+            .collect();
         self.buf.clear();
         self.cursor = 0;
         self.hist_pos = None;
-        Outcome::Submit(text)
+        Outcome::Submit(text, images)
+    }
+
+    fn add_image(&mut self, img: crate::image::Image) {
+        if self.images.len() >= crate::image::MAX_PER_MESSAGE {
+            self.flash = format!("At most {} images per message.", crate::image::MAX_PER_MESSAGE);
+            return;
+        }
+        self.images.push(img);
+        let tag = format!("[Image #{}] ", self.images.len());
+        self.insert_str(&tag);
     }
 
     fn insert(&mut self, c: char) {
@@ -525,7 +574,7 @@ impl Editor {
         for (i, r) in shown.iter().enumerate() {
             if i == 0 && self.buf.is_empty() {
                 out.push_str(r);
-                out.push_str(&dim("Ask MeasyCode anything · / for commands · @ for files"));
+                out.push_str(&dim("Ask MeasyCode anything · / commands · @ files · Alt+V image"));
             } else {
                 out.push_str(r);
             }
@@ -533,7 +582,9 @@ impl Editor {
         }
         out.push_str(&rule);
         out.push_str("\r\n");
-        let hint = if self.ctrl_c_armed {
+        let hint = if !self.flash.is_empty() {
+            paint(ACCENT, &self.flash)
+        } else if self.ctrl_c_armed {
             paint(ACCENT, "Press Ctrl-C again to exit")
         } else if self.esc_armed && !self.buf.is_empty() {
             dim("Esc again to clear")
@@ -592,14 +643,40 @@ fn list_files(cwd: &Path) -> Vec<String> {
     out
 }
 
-/// `@path` mentions of files: their contents go along with the message.
-pub fn attach_mentions(text: &str, cwd: &Path) -> String {
+/// `@path` mentions: text files go along with the message, images as images.
+/// A bare path to an existing image (dragged into the terminal) counts too.
+/// Returns the text, the images, and what could not be attached.
+pub fn attach_mentions(text: &str, cwd: &Path) -> (String, Vec<crate::image::Image>, Vec<String>) {
     let mut extra = String::new();
+    let mut images = Vec::new();
+    let mut problems = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for word in text.split_whitespace() {
-        let Some(path) = word.strip_prefix('@') else { continue };
-        let path = path.trim_end_matches([',', '.', ';', ':', ')', '!', '?']);
+        let bare = word.trim_matches(|c| c == '"' || c == '\'');
+        let (path, mentioned) = match bare.strip_prefix('@') {
+            Some(p) => (p.trim_end_matches([',', ';', ':', ')', '!', '?']).trim_end_matches('.'), true),
+            None => (bare, false),
+        };
         if path.is_empty() || !seen.insert(path.to_string()) {
+            continue;
+        }
+        if crate::image::looks_like_image_path(path) {
+            let p = Path::new(path);
+            let full = if p.is_absolute() { p.to_path_buf() } else { cwd.join(p) };
+            if !mentioned && !full.is_file() {
+                continue;
+            }
+            if images.len() >= crate::image::MAX_PER_MESSAGE {
+                problems.push(format!("{path}: at most {} images per message", crate::image::MAX_PER_MESSAGE));
+                continue;
+            }
+            match crate::image::from_path(&full) {
+                Ok(img) => images.push(img),
+                Err(e) => problems.push(e),
+            }
+            continue;
+        }
+        if !mentioned {
             continue;
         }
         let Ok(real) = crate::tools::resolve(cwd, path) else { continue };
@@ -608,13 +685,10 @@ pub fn attach_mentions(text: &str, cwd: &Path) -> String {
         }
         let Ok(content) = crate::tools::read_text(&real) else { continue };
         if content.len() > 100_000 {
+            problems.push(format!("{path} is larger than 100 KB; the agent can read it with read_file"));
             continue;
         }
         extra.push_str(&format!("\n\n<file path=\"{path}\">\n{content}\n</file>"));
     }
-    if extra.is_empty() {
-        text.to_string()
-    } else {
-        format!("{text}{extra}")
-    }
+    (format!("{text}{extra}"), images, problems)
 }

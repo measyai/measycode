@@ -58,7 +58,7 @@ impl Session {
             return;
         }
         if self.title.is_empty() {
-            if let Some(first) = self.messages.iter().find(|m| m["role"] == "user").and_then(|m| m["content"].as_str()) {
+            if let Some(first) = self.messages.iter().find(|m| m["role"] == "user").map(|m| crate::image::text_of(&m["content"])) {
                 self.title = first.lines().next().unwrap_or("").chars().take(80).collect();
             }
         }

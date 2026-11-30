@@ -286,6 +286,9 @@ pub struct ModelInfo {
     pub available: bool,
     #[serde(default)]
     pub available_from: Option<String>,
+    /// Whether the model reads images. None when the catalogue does not say.
+    #[serde(default)]
+    pub vision: Option<bool>,
 }
 
 fn yes() -> bool {

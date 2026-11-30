@@ -59,7 +59,8 @@ measy update
 
 | | |
 |---|---|
-| `@path` | attach a file (Tab completes) |
+| `@path` | attach a file or an image (Tab completes) |
+| `Alt+V` | attach an image from the clipboard (a screenshot, a copied file) |
 | `!command` | run a command yourself |
 | `# note` | save a note to project memory |
 | `ultrathink …` | think harder for one message |
@@ -107,9 +108,14 @@ Reading a file that looks like it holds secrets (`.env`, keys, credentials) alwa
 measy -p "update the changelog for the last 5 commits" --auto
 git diff | measy -p "review this diff" --output json
 measy -p "summarise the open TODOs" --output stream-json
+measy -p "build this layout" -i mockup.png
 ```
 
 `-p` runs one task without the interface. Anything that needs approval is refused unless the mode allows it (`--auto`, `--mode edits`). `--output` is `text` (the answer), `json` (answer, session id, tokens, duration) or `stream-json` (events as they happen). `--verbose` prints tool progress to stderr. `MEASYAI_API_KEY` in the environment wins over a stored sign-in.
+
+## Images
+
+Attach screenshots, mockups or diagrams: `Alt+V` pastes the image on the clipboard, `@shot.png` or a file dragged into the terminal attaches a file, `-i file.png` does it with `-p`. PNG, JPEG, GIF and WebP up to 5 MB, 4 per message; only the newest few images stay in the conversation. Delete the `[Image #1]` tag to drop one before sending. Over `-jsonl`, a `prompt` command takes `"images": ["shot.png", "data:image/png;base64,…"]`.
 
 ## Project instructions
 
