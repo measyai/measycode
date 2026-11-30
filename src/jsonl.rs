@@ -135,7 +135,7 @@ pub async fn run(mut agent: Agent, show_thinking: bool) {
                 let lower = input.to_lowercase();
                 for (word, e) in [("ultracode", Effort::Ultracode), ("ultrathink", Effort::High)] {
                     if lower == word || lower.starts_with(&format!("{word} ")) {
-                        input = input[word.len()..].trim().to_string();
+                        input = input.chars().skip(word.chars().count()).collect::<String>().trim().to_string();
                         effort = Some(e);
                     }
                 }

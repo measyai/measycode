@@ -141,9 +141,11 @@ impl Markdown {
         self.cont = " ".repeat(indent);
         self.cont_w = indent;
 
-        let numbered = token.len() >= 2
-            && token[..token.len() - 1].chars().all(|c| c.is_ascii_digit())
-            && (token.ends_with('.') || token.ends_with(')'));
+        // By characters, not bytes: the token can be "“Hallo" or "Ä.".
+        let numbered = match token.strip_suffix(['.', ')']) {
+            Some(digits) => !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()),
+            None => false,
+        };
         if term == ' ' && matches!(token.as_str(), "-" | "*" | "+") {
             self.emit_marker(&paint(ACCENT, "•"), 1, indent, out);
         } else if term == ' ' && numbered {
@@ -438,8 +440,9 @@ mod tests {
         md.width = 40;
         // Feed it in awkward pieces, the way a stream does.
         let mut out = String::new();
-        for chunk in text.as_bytes().chunks(3) {
-            out.push_str(&md.push(std::str::from_utf8(chunk).unwrap_or("")));
+        let chars: Vec<char> = text.chars().collect();
+        for chunk in chars.chunks(3) {
+            out.push_str(&md.push(&chunk.iter().collect::<String>()));
         }
         out.push_str(&md.finish());
         out
@@ -460,6 +463,18 @@ mod tests {
         assert!(out.contains("│ a │ b  │"), "{out}");
         assert!(out.contains("│ 1 │ 22 │"), "{out}");
         assert!(out.trim_end().ends_with("done"), "{out}");
+    }
+
+    #[test]
+    fn multibyte_at_line_start() {
+        // Panicked in 2.0.0: a line starting with a quote mark or umlaut.
+        let out = plain("„Plan-Modus“ war falsch.
+“Hallo” 1. ok
+Ä. Punkt
+…
+€) teuer");
+        assert!(out.contains("Plan-Modus“"), "{out}");
+        assert!(out.contains("Ä. Punkt"), "{out}");
     }
 
     #[test]

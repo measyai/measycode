@@ -1,6 +1,6 @@
 [package]
 name = "measy"
-version = "2.0.0"
+version = "2.0.1"
 edition = "2021"
 description = "MeasyCode: an AI coding agent that lives in your terminal"
 license = "MIT"

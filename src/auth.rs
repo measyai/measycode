@@ -93,10 +93,10 @@ impl Credentials {
 }
 
 pub fn safe_prefix(token: &str) -> String {
-    if token.len() <= 12 {
+    if token.chars().count() <= 12 {
         "…".into()
     } else {
-        format!("{}…", &token[..12])
+        format!("{}…", token.chars().take(12).collect::<String>())
     }
 }
 

@@ -79,6 +79,15 @@ impl App {
             }
         }
         self.banner();
+        if is_too_broad(&self.agent.root) {
+            self.screen.line(&format!(
+                "  {} {}",
+                paint("38;5;180", "!"),
+                paint("38;5;180", "You started in your home folder or a drive root: MeasyCode can read everything below it.")
+            ));
+            self.screen.line(&dim("    cd into a project first, or use /switch <path>."));
+            self.screen.blank();
+        }
         for e in &self.agent.mcp.config_errors {
             self.screen.notice(&format!("MCP config {e}"));
         }
@@ -301,7 +310,7 @@ impl App {
         let lower = input.to_lowercase();
         for (word, e) in [("ultracode", Effort::Ultracode), ("ultrathink", Effort::High)] {
             if lower == word || lower.starts_with(&format!("{word} ")) {
-                input = input[word.len()..].trim().to_string();
+                input = input.chars().skip(word.chars().count()).collect::<String>().trim().to_string();
                 effort = Some(e);
                 self.screen.line(&format!("  {} {}", paint(ACCENT, "✻"), dim(&format!("{word} on for this turn"))));
             }
@@ -468,7 +477,7 @@ impl App {
                         detail.push_str(&format!(" · {} context", api::human_context(m.context_length)));
                     }
                     if let Some(from) = m.available_from.as_deref().filter(|_| !m.available) {
-                        detail.push_str(&format!(" · opens {}", &from[..from.len().min(10)]));
+                        detail.push_str(&format!(" · opens {}", from.chars().take(10).collect::<String>()));
                     }
                     (label, detail)
                 })
@@ -845,4 +854,18 @@ pub fn model_short(id: &str) -> String {
 fn estimate_context(s: &Session) -> u64 {
     let chars: usize = s.messages.iter().map(|m| m["content"].as_str().map_or(0, str::len) + m["tool_calls"].to_string().len()).sum();
     (chars / 4 + 3000) as u64
+}
+
+/// The home folder or a drive root: far wider than a project.
+fn is_too_broad(root: &std::path::Path) -> bool {
+    let norm = |p: &std::path::Path| {
+        let s = p.to_string_lossy().replace('\\', "/").trim_end_matches('/').to_string();
+        if cfg!(windows) {
+            s.to_lowercase()
+        } else {
+            s
+        }
+    };
+    let r = norm(root);
+    r == norm(&crate::config::home()) || root.parent().is_none() || r.is_empty()
 }

@@ -199,6 +199,8 @@ pub struct Agent {
     /// None in print mode: anything that needs a yes is refused.
     pub approvals: Option<mpsc::Sender<ApprovalRequest>>,
     known: HashSet<String>,
+    /// The mode the previous turn ran in, to tell the model when it changed.
+    last_mode: Option<Mode>,
     allowed_programs: HashSet<String>,
     allowed_tools: HashSet<String>,
     allowed_secrets: HashSet<String>,
@@ -222,6 +224,7 @@ impl Agent {
             sink,
             approvals: None,
             known: HashSet::new(),
+            last_mode: None,
             allowed_programs: HashSet::new(),
             allowed_tools: HashSet::new(),
             allowed_secrets: HashSet::new(),
@@ -231,6 +234,7 @@ impl Agent {
     pub fn reset(&mut self) {
         self.session = Session::new(&self.root, &self.model);
         self.known.clear();
+        self.last_mode = None;
     }
 
     pub fn resume(&mut self, session: Session) {
@@ -262,7 +266,19 @@ impl Agent {
         let started = Instant::now();
         let mut tokens = 0u64;
         let mut spawned = 0usize;
-        self.session.messages.push(json!({ "role": "user", "content": input }));
+        // The mode can change between messages (Shift+Tab). The history still
+        // shows the old one, so say so, or the model keeps acting on it.
+        let mode = self.mode.get();
+        let content = match self.last_mode {
+            Some(prev) if prev != mode && !self.session.messages.is_empty() => {
+                format!("[MeasyCode: the approval mode is now {} ({}). Earlier messages may reflect another mode; this one applies now.]
+
+{input}", mode.name(), mode.blurb())
+            }
+            _ => input.to_string(),
+        };
+        self.last_mode = Some(mode);
+        self.session.messages.push(json!({ "role": "user", "content": content }));
         self.session.model = self.model.clone();
 
         let mut empty = 0usize;
