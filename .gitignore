@@ -5,3 +5,6 @@ measy.exe
 measy-*
 install.zip
 dist/
+
+# Rust
+/target/

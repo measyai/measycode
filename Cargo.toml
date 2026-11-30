@@ -1,0 +1,37 @@
+[package]
+name = "measy"
+version = "2.0.0"
+edition = "2021"
+description = "MeasyCode: an AI coding agent that lives in your terminal"
+license = "MIT"
+repository = "https://github.com/measyai/measycode"
+publish = false
+
+[[bin]]
+name = "measy"
+path = "src/main.rs"
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "io-util", "io-std", "fs"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "http2"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+crossterm = { version = "0.28", features = ["event-stream", "bracketed-paste"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+ignore = "0.4"
+regex = "1"
+unicode-width = "0.2"
+html-escape = "0.2"
+sha2 = "0.10"
+uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

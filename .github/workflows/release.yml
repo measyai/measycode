@@ -10,50 +10,73 @@ permissions:
   contents: write
 
 jobs:
-  build:
-    strategy:
-      matrix:
-        include:
-          - goos: windows
-            goarch: amd64
-            ext: .exe
-          - goos: windows
-            goarch: "386"
-            ext: .exe
-          - goos: linux
-            goarch: amd64
-            ext: ""
-          - goos: linux
-            goarch: arm64
-            ext: ""
-          - goos: darwin
-            goarch: amd64
-            ext: ""
-          - goos: darwin
-            goarch: arm64
-            ext: ""
+  test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --locked
 
-      - uses: actions/setup-go@v5
+  build:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Asset names stay as in 1.x, so install.sh / install.ps1 and
+          # `measy update` from older versions keep finding them.
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            asset: measy-windows-amd64.exe
+          - target: i686-pc-windows-msvc
+            os: windows-latest
+            asset: measy-windows-386.exe
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+            asset: measy-linux-amd64
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-latest
+            asset: measy-linux-arm64
+            cross: true
+          - target: x86_64-apple-darwin
+            os: macos-latest
+            asset: measy-darwin-amd64
+          - target: aarch64-apple-darwin
+            os: macos-latest
+            asset: measy-darwin-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          go-version-file: go.mod
+          targets: ${{ matrix.target }}
+
+      - name: musl tools
+        if: contains(matrix.target, 'linux-musl') && !matrix.cross
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      - name: Install cross
+        if: matrix.cross
+        run: cargo install cross --locked
 
       - name: Build
-        env:
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
-          VERSION: ${{ github.ref_name }}
+        shell: bash
         run: |
-          out="dist/measy-${GOOS}-${GOARCH}${{ matrix.ext }}"
+          if [ "${{ matrix.cross }}" = "true" ]; then
+            cross build --release --locked --target ${{ matrix.target }}
+          else
+            cargo build --release --locked --target ${{ matrix.target }}
+          fi
           mkdir -p dist
-          go build -trimpath -ldflags "-s -w" -o "$out" .
-          sha256sum "$out" > "${out}.sha256"
+          src="target/${{ matrix.target }}/release/measy"
+          [ -f "$src.exe" ] && src="$src.exe"
+          cp "$src" "dist/${{ matrix.asset }}"
+          cd dist
+          if command -v sha256sum >/dev/null; then sha256sum "${{ matrix.asset }}" > "${{ matrix.asset }}.sha256"; else shasum -a 256 "${{ matrix.asset }}" > "${{ matrix.asset }}.sha256"; fi
 
       - uses: actions/upload-artifact@v4
         with:
-          name: measy-${{ matrix.goos }}-${{ matrix.goarch }}
+          name: ${{ matrix.asset }}
           path: dist/*
 
   release:
@@ -71,7 +94,8 @@ jobs:
         run: |
           mkdir -p release
           find artifacts -type f ! -name '*.sha256' -exec cp {} release/ \;
-          find artifacts -name '*.sha256' -exec cat {} + > release/SHA256SUMS
+          find artifacts -name '*.sha256' -exec cp {} release/ \;
+          cat artifacts/*.sha256 > release/SHA256SUMS
           cp install.ps1 install.sh release/
 
       - uses: softprops/action-gh-release@v2

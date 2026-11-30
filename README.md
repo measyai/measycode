@@ -5,8 +5,10 @@
 [![Release](https://img.shields.io/github/v/release/measyai/measycode?style=flat-square&color=orange)](https://github.com/measyai/measycode/releases/latest)
 [![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
 
-`cd` into a project. Type `measy`. Describe what you want.  
+`cd` into a project. Type `measy`. Describe what you want.
 It reads your code, writes changes, runs builds, fixes errors — and keeps going until it works.
+
+Version 2 is a rewrite in Rust: a single small binary that starts instantly, with a new terminal interface, saved conversations, a non-interactive mode for scripts and CI, parallel helper agents and built-in updates.
 
 ## Install
 
@@ -22,23 +24,19 @@ curl -fsSL https://github.com/measyai/measycode/releases/latest/download/install
 irm https://github.com/measyai/measycode/releases/latest/download/install.ps1 | iex
 ```
 
+Already installed? `measy update` (or `/update` inside a session) installs the latest version. A sign-in from 1.x keeps working.
+
 <details>
 <summary>Advanced options</summary>
 
 ```bash
-# Custom install directory
-PREFIX=/usr/local/bin ./install.sh
-
-# Specific version
-VERSION=1.0.3 ./install.sh
+PREFIX=/usr/local/bin ./install.sh     # custom install directory
+VERSION=2.0.0 ./install.sh             # specific version
 ```
 
 ```powershell
-# Custom directory
 .\install.ps1 -Dir "C:\tools"
-
-# Specific version
-.\install.ps1 -Version "1.0.3"
+.\install.ps1 -Version "2.0.0"
 ```
 
 </details>
@@ -46,55 +44,82 @@ VERSION=1.0.3 ./install.sh
 ## Usage
 
 ```bash
-measy                          # start in current directory
-measy -model measyai/cipher    # pick a model
-measy -auto                    # skip all approval prompts
-measy -login                   # sign in
-measy -whoami                  # check account
+measy                           # start in the current folder
+measy "fix the failing test"    # start with a first message
+measy -c                        # continue the last conversation here
+measy -r                        # pick a conversation to continue
+measy -m measyai/meridian       # pick a model (/model remembers it)
+measy --mode plan               # read-only: look around and write a plan
+measy --auto                    # Developer mode: never ask
+measy login | logout | whoami
+measy update
 ```
 
-Prefix any prompt with `ultrathink` to trigger maximum reasoning effort for that turn:
-```text
-> ultrathink fix the race condition in worker pool
-```
-
-### Commands
-
-Once inside a session, type `/help` or use any of these:
+### In a session
 
 | | |
 |---|---|
-| `/model [name]` | List or switch models |
-| `/switch <path>` | Change workspace |
-| `/git status\|diff\|log\|commit` | Built-in git |
-| `/approval safe\|balanced\|developer` | Change approval mode |
-| `/usage` | Token consumption |
-| `/search <query>` | Search web for solutions/docs |
-| `/think` | Toggle chain-of-thought |
+| `@path` | attach a file (Tab completes) |
+| `!command` | run a command yourself |
+| `# note` | save a note to project memory |
+| `ultrathink …` | think harder for one message |
+| `ultracode …` | plan with parallel read-only helper agents, then review the change |
+| `Shift+Tab` | cycle the approval mode |
+| `Esc` / `Ctrl+C` | interrupt a reply (Ctrl+C twice on an empty prompt quits) |
+| `Alt+Enter` or `\` + Enter | new line |
+| `↑` / `↓` | history |
+
+### Commands
+
+| | |
+|---|---|
+| `/model [name]` | pick or switch the model |
+| `/effort [level]` | low · medium · high · ultracode |
+| `/mode [mode]` | safe · balanced · edits · developer · plan |
+| `/resume [id]` | continue an earlier conversation in this folder |
+| `/clear` | start a new conversation |
+| `/usage` | what is left of your 5-hour and weekly limits |
+| `/init` | write a `MEASY.md` for this project |
+| `/memory` | show project memory |
+| `/switch <path>` | change the workspace |
+| `/git status\|diff\|log\|commit <msg>` | built-in git |
+| `/search <query>` | search the web yourself |
 | `/mcp` | MCP server status |
-| `/reset` | Clear conversation |
-| `/exit` | Quit |
+| `/think` | show or hide the model's reasoning |
+| `/login` · `/logout` · `/whoami` | account |
+| `/update` | install the latest version |
 
-### Project Instructions
+### Approval modes
 
-Drop a `MEASY.md` (or `AGENTS.md`, or `.measycode/instructions.md`) into your project root and measycode reads it into every session — build commands, style rules, off-limits areas:
+| Mode | Reads | File edits | Commands, MCP tools |
+|---|---|---|---|
+| Safe | asks | asks | asks |
+| **Balanced** (default) | free | asks | asks |
+| Auto-edit | free | free | asks |
+| Developer | free | free | free |
+| Plan | free | — | — |
 
-```markdown
-# My Project
+Reading a file that looks like it holds secrets (`.env`, keys, credentials) always asks, except in Developer mode. When asked, you can allow once, allow that kind of action for the rest of the session (e.g. all `cargo test` commands), or decline and tell the agent what to do instead.
 
-## Build
-- Always run `make test` before declaring a change done.
-- Use `pnpm`, not `npm`.
+## Scripts and CI
 
-## Style
-- Prefer `pathlib.Path` over `os.path`.
+```bash
+measy -p "update the changelog for the last 5 commits" --auto
+git diff | measy -p "review this diff" --output json
+measy -p "summarise the open TODOs" --output stream-json
 ```
 
-First match wins: `MEASY.md` → `AGENTS.md` → `.measycode/instructions.md`. Files are capped at 20,000 characters.
+`-p` runs one task without the interface. Anything that needs approval is refused unless the mode allows it (`--auto`, `--mode edits`). `--output` is `text` (the answer), `json` (answer, session id, tokens, duration) or `stream-json` (events as they happen). `--verbose` prints tool progress to stderr. `MEASYAI_API_KEY` in the environment wins over a stored sign-in.
 
-### MCP Servers
+## Project instructions
 
-Connect MCP servers to give the agent tools beyond the built-in set (read, list, write, edit, run, search, fetch). Configure in `~/.measycode/config.json` (user-level, every workspace) or `<project>/.measycode/config.json` (project-level, wins per server name):
+Drop a `MEASY.md` (or `AGENTS.md`, `CLAUDE.md`, `.measycode/instructions.md`) into your project root and MeasyCode reads it into every session — build commands, style rules, off-limits areas. First match wins; files are capped at 20,000 characters. `/init` writes one for you.
+
+Notes saved with `remember` or `# note` go to `.measycode/memory.md` and are loaded in later sessions.
+
+## MCP servers
+
+Configure in `~/.measycode/config.json` (every workspace) or `<project>/.measycode/config.json` (wins per server name):
 
 ```json
 {
@@ -113,22 +138,23 @@ Connect MCP servers to give the agent tools beyond the built-in set (read, list,
 }
 ```
 
-Tools appear as `mcp_<server>_<tool>` and ask for approval like any write (auto-approved only in Developer mode). Server subprocesses receive a filtered environment — secrets stay out unless explicitly passed via `env`. Check `/mcp` for connection status.
+Tools appear as `mcp_<server>_<tool>` and ask for approval like a command. Server processes get a filtered environment — secrets stay out unless passed via `env`.
 
-### Approval Modes
+## Files
 
-| Mode | Reads | Writes |
-|---|---|---|
-| Safe | Asks | Asks |
-| **Balanced** (default) | Auto | Asks |
-| Developer | Auto | Auto |
+Everything lives in `~/.measycode`: `credentials.json` (owner-only), `settings.json` (model, mode, effort you picked), `sessions/` (conversations per folder), `history.txt` (prompt history), `config.json` (MCP).
 
-## Build from Source
+## Editors and apps
+
+`measy -jsonl -dir <folder>` speaks a JSON-lines protocol on stdio; the VS Code extension and the MeasyCode app use it.
+
+## Build from source
 
 ```bash
 git clone https://github.com/measyai/measycode.git
 cd measycode
-go build -o measy .
+cargo build --release      # target/release/measy
+cargo test
 ```
 
 ## License
